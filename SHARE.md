@@ -1,9 +1,9 @@
-# Community Post
+# Sharing the Project
 
-Copy and adapt this text when inviting contributors:
+Copy and adapt this text when sharing the project:
 
-> **FCA driver-assistance research hub — contributors wanted.** Work began on one Jeep Grand Cherokee with a comma 3X and now has two tracks: a standard-wiring factory-ACC standstill hold/resume prototype (“B6 Shadow”) plus a separate bounded bump-response steering-feedback filter, and an advanced, unfinished isolated-CAN2 longitudinal research track. The hub documents architecture, source patches, tests, known failures, privacy rules, and a clean drive-report format. It is not a supported install and is not yet validated for other FCA models or comma 4. Porting, safety review, replay tooling, and controlled testing help are welcome: **<project link>**
+> Here is an FCA/openpilot project I have been working on with a Jeep Grand Cherokee and a comma 3X. I am sharing it in case the documentation, source patches, test results, or lessons learned are useful to anyone else working with Jeep, Chrysler, or other FCA vehicles. It covers a standard-wiring factory-ACC stop/hold/resume prototype (“B6 Shadow”), a separate bounded bump-response steering-feedback filter, and a more advanced unfinished isolated-CAN2 longitudinal-control track. This is experimental research, not a supported installer, and it has not been validated on other FCA models or comma 4: **<project link>**
 
 Short version:
 
-> FCA/Jeep openpilot-compatible research: standard-wiring factory-ACC stop/hold/resume, bounded lateral bump filtering, and an advanced isolated-CAN2 longitudinal track. Tested only on one Jeep Grand Cherokee/comma 3X; contributors wanted for review, current-code ports, comma 4, and other FCA vehicles. Experimental—not an installer: **<project link>**
+> Here is an FCA/openpilot project I have been working on with a Jeep Grand Cherokee and comma 3X. It includes research on factory-ACC stop/hold/resume, bounded bump-response steering filtering, and an unfinished isolated-CAN2 longitudinal track. I am sharing it in case any of the work is useful to others. Experimental—not a supported installer: **<project link>**

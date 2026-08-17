@@ -37,7 +37,7 @@ The road evidence so far comes from one Jeep Grand Cherokee using a comma 3X. So
 - **comma 3X:** development hardware used for the documented vehicle.
 - **comma 4:** a desired port, not currently validated. The project lineage predates official comma 4 support and must be rebased and rebuilt for current hardware/software.
 - **Other comma devices:** source reference only until a maintainer validates the matching host build, internal Panda target, harness, and vehicle.
-- **Other FCA vehicles:** contributors wanted. Treat every model year, powertrain, radar, EPS, and ACC variant as a new safety port.
+- **Other FCA vehicles:** not yet validated. Treat every model year, powertrain, radar, EPS, and ACC variant as a new safety port.
 
 Read [COMPATIBILITY.md](COMPATIBILITY.md) for the full matrix.
 
