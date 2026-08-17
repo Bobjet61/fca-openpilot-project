@@ -1,0 +1,43 @@
+diff --git a/panda/python/__init__.py b/panda/python/__init__.py
+index e62a102c2335b75f714816ad1130aee9248eb67b..fb2c40a7767cbac4cc0fcab03fb95c6046d80095 100644
+--- a/panda/python/__init__.py
++++ b/panda/python/__init__.py
+@@ -225,6 +225,7 @@ class Panda:
+ 
+   FLAG_CHRYSLER_RAM_DT = 1
+   FLAG_CHRYSLER_RAM_HD = 2
++  FLAG_CHRYSLER_JEEP_RATE4 = 8
+ 
+   FLAG_SUBARU_GEN2 = 1
+   FLAG_SUBARU_LONG = 2
+diff --git a/selfdrive/car/chrysler/interface.py b/selfdrive/car/chrysler/interface.py
+index 7b221595c9385bb7904e3ab45016e7d4d0ae2045..0ce4b22f500ff77f00d6e92f90f599520496b20e 100755
+--- a/selfdrive/car/chrysler/interface.py
++++ b/selfdrive/car/chrysler/interface.py
+@@ -51,6 +51,9 @@ class CarInterface(CarInterfaceBase):
+     # Jeep
+     elif candidate in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019):
+       ret.steerActuatorDelay = 0.2
++      # This must match the Panda's opt-in Jeep rate-4 safety envelope.
++      # Maximum torque and the real-time torque delta remain unchanged.
++      ret.safetyConfigs[0].safetyParam |= Panda.FLAG_CHRYSLER_JEEP_RATE4
+ 
+       ret.lateralTuning.init('pid')
+       ret.lateralTuning.pid.kpBP, ret.lateralTuning.pid.kiBP = [[9., 20.], [9., 20.]]
+diff --git a/selfdrive/car/chrysler/values.py b/selfdrive/car/chrysler/values.py
+index 48fa8b30a325f88bdaf0923ba0071037a052d647..fc33ad2c9ef1c8f66bb4fc220961539d406f8093 100644
+--- a/selfdrive/car/chrysler/values.py
++++ b/selfdrive/car/chrysler/values.py
+@@ -107,6 +107,12 @@ class CarControllerParams:
+       self.STEER_DELTA_UP = 6
+       self.STEER_DELTA_DOWN = 6
+       self.STEER_MAX = 350  # EPS allows more, up to 350?
++    elif CP.carFingerprint in (CAR.JEEP_GRAND_CHEROKEE, CAR.JEEP_GRAND_CHEROKEE_2019):
++      # Faster command slew for the opt-in Jeep rate-4 safety envelope.
++      # This does not increase the maximum steering torque.
++      self.STEER_DELTA_UP = 4
++      self.STEER_DELTA_DOWN = 4
++      self.STEER_MAX = 261
+     else:
+       self.STEER_DELTA_UP = 3
+       self.STEER_DELTA_DOWN = 3

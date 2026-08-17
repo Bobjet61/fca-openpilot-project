@@ -1,0 +1,39 @@
+# This repository is source-and-documentation only. Vehicle data must never be committed.
+*.rlog
+*.qlog
+*.hevc
+*.ts
+*.mp4
+*.csv
+*.pcap
+*.pcapng
+*.tar
+*.tar.gz
+*.zip
+*.bin
+*.bin.signed
+*.img
+
+# Local analysis and build output
+captures/
+logs/
+outputs/
+videos/
+build/
+dist/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+
+# Local credentials, device state, and editor files
+.env
+.env.*
+*.pem
+*.key
+known_hosts
+device-backup*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

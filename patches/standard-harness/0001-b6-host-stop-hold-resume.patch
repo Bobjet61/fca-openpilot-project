@@ -1,0 +1,301 @@
+diff --git a/selfdrive/car/card.py b/selfdrive/car/card.py
+index 98be4bf82f635f6574dd1577a6d5f15349469ec6..307852234c800b3ca100ecff5b98becef37a54ca 100755
+--- a/selfdrive/car/card.py
++++ b/selfdrive/car/card.py
+@@ -62,6 +62,9 @@ class Car:
+     if self.mads_dlob:
+       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ENABLE_MADS
+     elif self.mads_ndlob:
++      # Keep SunnyPilot's native MADS bit (64), and also send the older
++      # Panda always-on-lateral compatibility bit (32).
++      self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.ENABLE_MADS
+       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.MADS_DISABLE_DISENGAGE_LATERAL_ON_BRAKE
+ 
+     if self.CP.customStockLongAvailable and self.CP.pcmCruise and self.params.get_bool("CustomStockLong"):
+diff --git a/selfdrive/car/chrysler/carcontroller.py b/selfdrive/car/chrysler/carcontroller.py
+index f9277af62e77409b8f6e38a05dd56d40d07cb83d..e2f4de9dc3e61e40ab997d4a285688a34d68924f 100644
+--- a/selfdrive/car/chrysler/carcontroller.py
++++ b/selfdrive/car/chrysler/carcontroller.py
+@@ -3,14 +3,20 @@ from common.conversions import Conversions as CV
+ from opendbc.can.packer import CANPacker
+ from openpilot.common.params import Params
+ from openpilot.common.realtime import DT_CTRL
++from openpilot.common.swaglog import cloudlog
+ from openpilot.selfdrive.car import apply_meas_steer_torque_limits
+ from openpilot.selfdrive.car.chrysler import chryslercan
+-from openpilot.selfdrive.car.chrysler.values import RAM_CARS, RAM_DT, CarControllerParams, ChryslerFlags, ChryslerFlagsSP
++from openpilot.selfdrive.car.chrysler.values import CAR, RAM_CARS, RAM_DT, CarControllerParams, ChryslerFlags, ChryslerFlagsSP
+ from openpilot.selfdrive.car.interfaces import CarControllerBase, FORWARD_GEARS
+ from openpilot.selfdrive.controls.lib.drive_helpers import FCA_V_CRUISE_MIN
+ 
+ BUTTONS_STATES = ["accelCruise", "decelCruise", "cancel", "resumeCruise"]
+ 
++BRAKE_HOLD_CARS = {
++  CAR.JEEP_GRAND_CHEROKEE,
++  CAR.JEEP_GRAND_CHEROKEE_2019,
++}
++
+ 
+ class CarController(CarControllerBase):
+   def __init__(self, dbc_name, CP, VM):
+@@ -22,6 +28,9 @@ class CarController(CarControllerBase):
+     self.last_lkas_falling_edge = 0
+     self.lkas_control_bit_prev = False
+     self.last_button_frame = 0
++    self.bh_hold_decel = -2.0
++    self.last_das_3_counter = -1
++    self.bh_last_resume_frame = -100
+ 
+     self.packer = CANPacker(dbc_name)
+     self.params = CarControllerParams(CP)
+@@ -98,6 +107,7 @@ class CarController(CarControllerBase):
+ 
+     ram_cars = self.CP.carFingerprint in RAM_CARS
+ 
++
+     das_bus = 2 if self.CP.carFingerprint in RAM_CARS else 0
+     # cruise buttons
+     if CS.button_counter != self.last_button_frame:
+@@ -121,6 +131,7 @@ class CarController(CarControllerBase):
+         self.last_button_frame = self.frame
+         can_sends.append(chryslercan.create_cruise_buttons(self.packer, CS.button_counter + 1, das_bus, self.CP, resume=True))
+ 
++
+       if not (CC.cruiseControl.cancel or CC.cruiseControl.resume) and not self.CP.pcmCruiseSpeed and CS.out.cruiseState.enabled:
+         self.button_frame += 1
+         button_counter_offset = [1, 1, 0, None][self.button_frame % 4]
+@@ -179,6 +190,9 @@ class CarController(CarControllerBase):
+ 
+       can_sends.append(chryslercan.create_lkas_command(self.packer, self.CP, int(apply_steer), lkas_control_bit))
+ 
++    if self.CP.carFingerprint in BRAKE_HOLD_CARS:
++      self.brake_hold(CC, CS, can_sends)
++
+     self.frame += 1
+ 
+     new_actuators = CC.actuators.as_builder()
+@@ -187,6 +201,72 @@ class CarController(CarControllerBase):
+ 
+     return new_actuators, can_sends
+ 
++  def brake_hold(self, CC, CS, can_sends):
++    """Maintain stock ACC braking after the Jeep's stop-and-go timeout."""
++    if not CS.das_3:
++      return
++
++    counter = CS.das_3.get("COUNTER")
++    counter_changed = counter != self.last_das_3_counter
++    self.last_das_3_counter = counter
++
++    if (not CS.brake_hold and CS.cruise_active_actual and
++        CS.acc_decelerating and CS.out.standstill):
++      CS.brake_hold = True
++      self.bh_last_resume_frame = self.frame - 10
++      cloudlog.info("Brake hold: ACTIVATING - ACC decelerating to standstill")
++
++    if (CS.brake_hold and
++        (CC.cruiseControl.cancel or CS.out.gasPressed or
++         CS.out.brakePressed or not CS.forward_gear or
++         not CS.out.standstill)):
++      CS.brake_hold = False
++      cloudlog.info("Brake hold: DEACTIVATING")
++      return
++
++    if not CS.brake_hold:
++      return
++
++    if CS.cruise_active_actual:
++      if CS.out.standstill:
++        self.bh_hold_decel = min(
++          self.bh_hold_decel,
++          CS.das_3.get("ACC_DECEL", -2.0),
++        )
++      else:
++        self.bh_hold_decel = -2.0
++      return
++
++    counter_offset = 2 if counter_changed else 3
++    can_sends.append(chryslercan.das_3_command(
++      self.packer,
++      counter_offset,
++      False,  # go
++      False,  # torque request
++      None,   # torque
++      2,      # maximum requested gear
++      False,  # standstill flag
++      self.bh_hold_decel,
++      False,  # brake preparation
++      CS.das_3,
++    ))
++
++    if self.frame - self.bh_last_resume_frame >= 10:
++      can_sends.append(chryslercan.create_cruise_buttons(
++        self.packer,
++        CS.button_counter + 1,
++        0,
++        self.CP,
++        resume=True,
++      ))
++      self.bh_last_resume_frame = self.frame
++
++    if self.frame % 50 == 0:
++      cloudlog.info(
++        f"Brake hold: Sending DAS_3 - decel={self.bh_hold_decel}, "
++        f"counter_offset={counter_offset}"
++      )
++
+   # multikyd methods, sunnyhaibin logic
+   def get_cruise_buttons_status(self, CS):
+     if not CS.out.cruiseState.enabled or any(CS.buttonStates[button_state] for button_state in BUTTONS_STATES):
+diff --git a/selfdrive/car/chrysler/carstate.py b/selfdrive/car/chrysler/carstate.py
+index d29be9226e4615c880524115c3d6abd1aa127928..af1b5483cc9fdbe1d8f299d95c85129081b67656 100644
+--- a/selfdrive/car/chrysler/carstate.py
++++ b/selfdrive/car/chrysler/carstate.py
+@@ -23,6 +23,11 @@ class CarState(CarStateBase):
+ 
+     self.prev_distance_button = 0
+     self.distance_button = 0
++    self.brake_hold = False
++    self.cruise_active_actual = False
++    self.forward_gear = False
++    self.acc_decelerating = False
++    self.das_3 = {}
+ 
+     self.lkas_enabled = False
+     self.prev_lkas_enabled = False
+@@ -97,6 +102,11 @@ class CarState(CarStateBase):
+     ret.cruiseState.nonAdaptive = cp_cruise.vl["DAS_4"]["ACC_STATE"] in (1, 2)  # 1 NormalCCOn and 2 NormalCCSet
+     ret.cruiseState.standstill = cp_cruise.vl["DAS_3"]["ACC_STANDSTILL"] == 1
+     ret.accFaulted = cp_cruise.vl["DAS_3"]["ACC_FAULTED"] != 0
++    self.forward_gear = ret.gearShifter == car.CarState.GearShifter.drive
++    self.cruise_active_actual = ret.cruiseState.enabled
++
++    acc_decel = cp_cruise.vl["DAS_3"]["ACC_DECEL"]
++    self.acc_decelerating = acc_decel < -0.5
+ 
+     if self.CP.carFingerprint in RAM_CARS:
+       # Auto High Beam isn't Located in this message on chrysler or jeep currently located in 729 message
+@@ -124,6 +134,8 @@ class CarState(CarStateBase):
+     self.lkas_car_model = cp_cam.vl["DAS_6"]["CAR_MODEL"]
+     self.button_counter = cp.vl["CRUISE_BUTTONS"]["COUNTER"]
+     self.cruise_buttons = cp.vl["CRUISE_BUTTONS"]
++    self.das_3 = dict(cp_cruise.vl["DAS_3"])
++    ret.brakeHoldActive = self.brake_hold
+ 
+     return ret
+ 
+diff --git a/selfdrive/car/chrysler/chryslercan.py b/selfdrive/car/chrysler/chryslercan.py
+index 224b81ad151b1a1eec6be4dae3428c4ab9643beb..f0e66af363fe88974061a52d59e6f624fabc6f09 100644
+--- a/selfdrive/car/chrysler/chryslercan.py
++++ b/selfdrive/car/chrysler/chryslercan.py
+@@ -81,6 +81,34 @@ def create_cruise_buttons(packer, frame, bus, CP, cruise_buttons_msg=None, butto
+   return packer.make_can_msg("CRUISE_BUTTONS", bus, values)
+ 
+ 
++def das_3_command(packer, counter_offset, go, torque_req, torque, max_gear, stop, brake, brake_prep, das_3):
++  """Create DAS_3 command message like jvePilot implementation."""
++  values = das_3.copy()
++  values["ACC_AVAILABLE"] = 1
++  values["ACC_ACTIVE"] = 1
++  values["COUNTER"] = (das_3["COUNTER"] + counter_offset) % 0x10
++
++  if go is not None:
++    values["ACC_GO"] = go
++
++  if stop is not None:
++    values["ACC_STANDSTILL"] = stop
++
++  if brake is not None:
++    values["ACC_DECEL_REQ"] = 1
++    values["ACC_DECEL"] = brake
++    values["ACC_BRK_PREP"] = brake_prep
++
++  if torque is not None:
++    values["ENGINE_TORQUE_REQUEST_MAX"] = torque_req
++    values["ENGINE_TORQUE_REQUEST"] = torque
++
++  if max_gear is not None:
++    values["GR_MAX_REQ"] = max_gear
++
++  return packer.make_can_msg("DAS_3", 0, values)
++
++
+ def create_lkas_heartbit(packer, lkas_disabled, lkas_heartbit):
+   # LKAS_HEARTBIT (697) LKAS heartbeat
+   values = lkas_heartbit.copy()  # forward what we parsed
+diff --git a/selfdrive/controls/controlsd.py b/selfdrive/controls/controlsd.py
+index c2a098dcfdff48038ef0e589f21db260fa53b4c6..03e88ec272161aef616ba8ff1fce53e0e3d6af5c 100755
+--- a/selfdrive/controls/controlsd.py
++++ b/selfdrive/controls/controlsd.py
+@@ -324,7 +324,28 @@ class Controls:
+         safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
+ 
+       # safety mismatch allows some time for pandad to set the safety mode and publish it back from panda
+-      if (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200:
++      controls_mismatch = (safety_mismatch and self.sm.frame*DT_CTRL > 10.) or \
++                          pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200
++      if controls_mismatch:
++        # Diagnostic only: identify which independent condition caused the red Controls Mismatch alert.
++        # Throttled to one record per second so the route log remains usable.
++        if self.sm.frame % int(1. / DT_CTRL) == 0:
++          expected = self.CP.safetyConfigs[i] if i < len(self.CP.safetyConfigs) else None
++          cloudlog.error(
++            "BRAKE_HOLD_DIAG controlsMismatch "
++            f"panda={i} safety_mismatch={safety_mismatch} "
++            f"rx_invalid={pandaState.safetyRxChecksInvalid} "
++            f"mismatch_counter={self.mismatch_counter} "
++            f"controls_allowed={pandaState.controlsAllowed} "
++            f"actual_model={pandaState.safetyModel} actual_param={pandaState.safetyParam} "
++            f"actual_alt_exp={pandaState.alternativeExperience} "
++            f"expected_model={getattr(expected, 'safetyModel', None)} "
++            f"expected_param={getattr(expected, 'safetyParam', None)} "
++            f"expected_alt_exp={self.CP.alternativeExperience} "
++            f"enabled={self.enabled} active={self.active} "
++            f"cruise_enabled={CS.cruiseState.enabled} "
++            f"brake_hold={CS.brakeHoldActive}"
++          )
+         self.events.add(EventName.controlsMismatch)
+ 
+       if log.PandaState.FaultType.relayMalfunction in pandaState.faults:
+@@ -404,7 +425,7 @@ class Controls:
+ 
+     if not REPLAY:
+       # Check for mismatch between openpilot and car's PCM
+-      cruise_mismatch = CS.cruiseState.enabled and not self.enabled
++      cruise_mismatch = CS.cruiseState.enabled and not self.enabled and not CS.brakeHoldActive
+       self.cruise_mismatch_counter = self.cruise_mismatch_counter + 1 if cruise_mismatch else 0
+       if self.cruise_mismatch_counter > int(6. / DT_CTRL):
+         self.events.add(EventName.cruiseMismatch)
+@@ -479,9 +500,30 @@ class Controls:
+       self.mismatch_counter = 0
+ 
+     # All pandas not in silent mode must have controlsAllowed when openpilot is enabled
+-    if self.enabled and any(not ps.controlsAllowed for ps in self.sm['pandaStates']
+-           if ps.safetyModel not in IGNORED_SAFETY_MODES):
++    # SunnyPilot MADS can intentionally keep Chrysler lateral control active
++    # through Panda's always-on-lateral path while controlsAllowed is false.
++    # Panda still enforces steering limits; avoid treating this expected AOL
++    # state as a controls mismatch when ACC main remains available.
++    chrysler_mads_aol = (
++      self.CP.carName == "chrysler" and
++      bool(self.CP.alternativeExperience & 32) and
++      CS.cruiseState.available and
++      not CS.cruiseState.enabled
++    )
++
++    if (self.enabled and not chrysler_mads_aol and
++        any(not ps.controlsAllowed for ps in self.sm['pandaStates']
++            if ps.safetyModel not in IGNORED_SAFETY_MODES)):
+       self.mismatch_counter += 1
++      if self.mismatch_counter in (1, 2, 10, 50, 100, 150, 199):
++        cloudlog.error(
++          "BRAKE_HOLD_DIAG controlsAllowed disagreement "
++          f"mismatch_counter={self.mismatch_counter} "
++          f"enabled={self.enabled} active={self.active} "
++          f"pandas={[{'model': ps.safetyModel, 'param': ps.safetyParam, 'controlsAllowed': ps.controlsAllowed, 'rxInvalid': ps.safetyRxChecksInvalid} for ps in self.sm['pandaStates']]} "
++          f"cruise_enabled={CS.cruiseState.enabled} "
++          f"brake_hold={CS.brakeHoldActive}"
++        )
+ 
+     return CS
+ 

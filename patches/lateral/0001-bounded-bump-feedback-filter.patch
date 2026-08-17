@@ -1,0 +1,299 @@
+diff --git a/selfdrive/car/chrysler/jeep_bump_steer_filter.py b/selfdrive/car/chrysler/jeep_bump_steer_filter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee24f206fab4348af8abef3a635cde3629dd53e6
+--- /dev/null
++++ b/selfdrive/car/chrysler/jeep_bump_steer_filter.py
+@@ -0,0 +1,143 @@
++"""Bounded Jeep steering-feedback filter for short vertical road impulses."""
++
++from dataclasses import dataclass
++import math
++
++
++CONTROL_DT = 0.01
++MIN_ACTIVE_SPEED_MPS = 25.0
++VERTICAL_BASELINE_TAU_S = 0.75
++MEASUREMENT_FILTER_TAU_S = 0.12
++ACTIVATION_TAU_S = 0.05
++RELEASE_TAU_S = 0.25
++VERTICAL_IMPULSE_THRESHOLD_MPS2 = 2.5
++IMPULSE_HOLD_S = 0.45
++MAX_MEASUREMENT_CORRECTION_MPS2 = 0.35
++STRENGTH_EPSILON = 1e-3
++
++
++def _alpha(dt: float, tau: float) -> float:
++  return 1.0 - math.exp(-dt / tau)
++
++
++def _clip(value: float, lower: float, upper: float) -> float:
++  return min(max(value, lower), upper)
++
++
++@dataclass(frozen=True)
++class JeepBumpSteerFilterState:
++  output_lateral_accel: float
++  correction_lateral_accel: float
++  strength: float
++  vertical_impulse_mps2: float
++  impulse_detected: bool
++  active: bool
++
++
++class JeepBumpSteerFilter:
++  """Suppress short steering-angle feedback transients after a road impulse.
++
++  Normal steering measurements pass through exactly. A large vertical impulse
++  at freeway speed briefly blends in a low-pass measurement, with a hard cap
++  on how far control feedback may differ from the raw measurement.
++  """
++
++  def __init__(self, dt: float = CONTROL_DT):
++    self.dt = dt
++    self.hold_frames = max(1, round(IMPULSE_HOLD_S / dt))
++    self.vertical_alpha = _alpha(dt, VERTICAL_BASELINE_TAU_S)
++    self.measurement_alpha = _alpha(dt, MEASUREMENT_FILTER_TAU_S)
++    self.activation_alpha = _alpha(dt, ACTIVATION_TAU_S)
++    self.release_alpha = _alpha(dt, RELEASE_TAU_S)
++    self.reset()
++
++  def reset(self) -> None:
++    self.initialized = False
++    self.vertical_baseline = 0.0
++    self.filtered_measurement = 0.0
++    self.strength = 0.0
++    self.hold_remaining = 0
++    self.state = JeepBumpSteerFilterState(
++      output_lateral_accel=0.0,
++      correction_lateral_accel=0.0,
++      strength=0.0,
++      vertical_impulse_mps2=0.0,
++      impulse_detected=False,
++      active=False,
++    )
++
++  def _passthrough(self, raw_lateral_accel: float) -> float:
++    self.reset()
++    self.state = JeepBumpSteerFilterState(
++      output_lateral_accel=raw_lateral_accel,
++      correction_lateral_accel=0.0,
++      strength=0.0,
++      vertical_impulse_mps2=0.0,
++      impulse_detected=False,
++      active=False,
++    )
++    return raw_lateral_accel
++
++  def update(
++      self,
++      raw_lateral_accel: float,
++      vertical_accel: float,
++      speed_mps: float,
++      controls_active: bool,
++      steering_pressed: bool,
++  ) -> float:
++    inputs = (raw_lateral_accel, vertical_accel, speed_mps)
++    if not all(math.isfinite(value) for value in inputs):
++      return self._passthrough(raw_lateral_accel)
++
++    eligible = (
++      controls_active
++      and not steering_pressed
++      and speed_mps >= MIN_ACTIVE_SPEED_MPS
++    )
++    if not eligible:
++      return self._passthrough(raw_lateral_accel)
++
++    if not self.initialized:
++      self.initialized = True
++      self.vertical_baseline = vertical_accel
++      self.filtered_measurement = raw_lateral_accel
++
++    vertical_impulse = vertical_accel - self.vertical_baseline
++    self.vertical_baseline += self.vertical_alpha * vertical_impulse
++    self.filtered_measurement += self.measurement_alpha * (
++      raw_lateral_accel - self.filtered_measurement
++    )
++
++    impulse_detected = abs(vertical_impulse) >= VERTICAL_IMPULSE_THRESHOLD_MPS2
++    if impulse_detected:
++      self.hold_remaining = self.hold_frames
++    elif self.hold_remaining > 0:
++      self.hold_remaining -= 1
++
++    target_strength = 1.0 if self.hold_remaining > 0 else 0.0
++    strength_alpha = (
++      self.activation_alpha if target_strength > self.strength
++      else self.release_alpha
++    )
++    self.strength += strength_alpha * (target_strength - self.strength)
++    if target_strength == 0.0 and self.strength < STRENGTH_EPSILON:
++      self.strength = 0.0
++
++    correction = self.strength * _clip(
++      self.filtered_measurement - raw_lateral_accel,
++      -MAX_MEASUREMENT_CORRECTION_MPS2,
++      MAX_MEASUREMENT_CORRECTION_MPS2,
++    )
++    output = raw_lateral_accel + correction
++    filter_active = self.strength > 0.0
++
++    self.state = JeepBumpSteerFilterState(
++      output_lateral_accel=output,
++      correction_lateral_accel=correction,
++      strength=self.strength,
++      vertical_impulse_mps2=vertical_impulse,
++      impulse_detected=impulse_detected,
++      active=filter_active,
++    )
++    return output
+diff --git a/selfdrive/car/chrysler/tests/test_jeep_bump_steer_filter.py b/selfdrive/car/chrysler/tests/test_jeep_bump_steer_filter.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3b7b3bf153e3cc50853623da895da2734ff98965
+--- /dev/null
++++ b/selfdrive/car/chrysler/tests/test_jeep_bump_steer_filter.py
+@@ -0,0 +1,93 @@
++import importlib.util
++import math
++from pathlib import Path
++import sys
++import unittest
++
++
++FILTER_PATH = (
++  Path(__file__).resolve().parents[1] / "jeep_bump_steer_filter.py"
++)
++SPEC = importlib.util.spec_from_file_location(
++  "jeep_bump_steer_filter_under_test", FILTER_PATH,
++)
++assert SPEC is not None and SPEC.loader is not None
++FILTER = importlib.util.module_from_spec(SPEC)
++sys.modules[SPEC.name] = FILTER
++SPEC.loader.exec_module(FILTER)
++
++JeepBumpSteerFilter = FILTER.JeepBumpSteerFilter
++MAX_CORRECTION = FILTER.MAX_MEASUREMENT_CORRECTION_MPS2
++
++
++class TestJeepBumpSteerFilter(unittest.TestCase):
++  def test_normal_road_passes_measurement_through_exactly(self):
++    bump_filter = JeepBumpSteerFilter()
++    for frame in range(500):
++      raw = math.sin(frame * 0.01) * 1.5
++      output = bump_filter.update(raw, 0.2, 34.0, True, False)
++      self.assertEqual(output, raw)
++      self.assertFalse(bump_filter.state.active)
++
++  def test_vertical_impulse_activates_bounded_correction(self):
++    bump_filter = JeepBumpSteerFilter()
++    for _ in range(100):
++      bump_filter.update(1.0, 0.0, 34.0, True, False)
++
++    corrections = []
++    detections = 0
++    for frame in range(80):
++      vertical = -5.9 if frame == 0 else 0.0
++      raw = 0.0 if frame < 20 else 1.0
++      output = bump_filter.update(raw, vertical, 34.0, True, False)
++      corrections.append(output - raw)
++      detections += int(bump_filter.state.impulse_detected)
++
++    self.assertGreater(detections, 0)
++    self.assertTrue(any(abs(value) > 0.05 for value in corrections))
++    self.assertLessEqual(max(abs(value) for value in corrections), MAX_CORRECTION)
++
++  def test_low_speed_impulse_is_exact_passthrough(self):
++    bump_filter = JeepBumpSteerFilter()
++    bump_filter.update(0.5, 0.0, 15.0, True, False)
++    output = bump_filter.update(-0.8, 6.0, 15.0, True, False)
++    self.assertEqual(output, -0.8)
++    self.assertFalse(bump_filter.state.active)
++
++  def test_driver_override_is_exact_passthrough(self):
++    bump_filter = JeepBumpSteerFilter()
++    bump_filter.update(0.5, 0.0, 34.0, True, False)
++    bump_filter.update(-0.5, 6.0, 34.0, True, False)
++    output = bump_filter.update(0.9, 0.0, 34.0, True, True)
++    self.assertEqual(output, 0.9)
++    self.assertEqual(bump_filter.state.correction_lateral_accel, 0.0)
++    self.assertFalse(bump_filter.initialized)
++
++    output = bump_filter.update(-0.6, 0.0, 34.0, True, False)
++    self.assertEqual(output, -0.6)
++    self.assertEqual(bump_filter.state.strength, 0.0)
++    self.assertFalse(bump_filter.state.active)
++
++  def test_release_returns_to_exact_passthrough(self):
++    bump_filter = JeepBumpSteerFilter()
++    for _ in range(100):
++      bump_filter.update(0.5, 0.0, 34.0, True, False)
++    bump_filter.update(-0.8, 6.0, 34.0, True, False)
++
++    for _ in range(300):
++      output = bump_filter.update(0.7, 0.0, 34.0, True, False)
++
++    self.assertEqual(output, 0.7)
++    self.assertEqual(bump_filter.state.strength, 0.0)
++    self.assertFalse(bump_filter.state.active)
++
++  def test_invalid_sensor_input_resets_and_passes_raw(self):
++    bump_filter = JeepBumpSteerFilter()
++    bump_filter.update(0.5, 0.0, 34.0, True, False)
++    output = bump_filter.update(0.7, float("nan"), 34.0, True, False)
++    self.assertEqual(output, 0.7)
++    self.assertFalse(bump_filter.initialized)
++
++
++if __name__ == "__main__":
++  unittest.main()
+diff --git a/selfdrive/controls/lib/latcontrol_torque.py b/selfdrive/controls/lib/latcontrol_torque.py
+index c5d0e7ef8f78dfff13f851dbb50930067b6f09bc..0a08422204395d48ee45673afe13f5f3f816984c 100644
+--- a/selfdrive/controls/lib/latcontrol_torque.py
++++ b/selfdrive/controls/lib/latcontrol_torque.py
+@@ -6,6 +6,7 @@ from cereal import log, custom
+ from openpilot.common.filter_simple import FirstOrderFilter
+ from openpilot.common.numpy_fast import interp
+ from openpilot.selfdrive.car.interfaces import LatControlInputs
++from openpilot.selfdrive.car.chrysler.jeep_bump_steer_filter import JeepBumpSteerFilter
+ from openpilot.common.params import Params
+ from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, apply_deadzone
+ from openpilot.selfdrive.controls.lib.latcontrol import LatControl
+@@ -77,6 +78,10 @@ class LatControlTorque(LatControl):
+     self.torque_from_lateral_accel = CI.torque_from_lateral_accel()
+     self.use_steering_angle = self.torque_params.useSteeringAngle
+     self.steering_angle_deadzone_deg = self.torque_params.steeringAngleDeadzoneDeg
++    self.jeep_bump_steer_filter = (
++      JeepBumpSteerFilter()
++      if CP.carFingerprint == "JEEP_GRAND_CHEROKEE" else None
++    )
+     self._pid_long_sp = custom.ControlsStateSP.LateralTorqueState.new_message()
+ 
+     self.param_s = Params()
+@@ -160,6 +165,8 @@ class LatControlTorque(LatControl):
+     if not active:
+       output_torque = 0.0
+       pid_log.active = False
++      if self.jeep_bump_steer_filter is not None:
++        self.jeep_bump_steer_filter.reset()
+     else:
+       actual_curvature_vm = -VM.calc_curvature(math.radians(CS.steeringAngleDeg - params.angleOffsetDeg), CS.vEgo, params.roll)
+       roll_compensation = params.roll * ACCELERATION_DUE_TO_GRAVITY
+@@ -179,6 +186,18 @@ class LatControlTorque(LatControl):
+       # desired rate is the desired rate of change in the setpoint, not the absolute desired curvature
+       # desired_lateral_jerk = desired_curvature_rate * CS.vEgo ** 2
+       actual_lateral_accel = actual_curvature * CS.vEgo ** 2
++      if self.jeep_bump_steer_filter is not None:
++        vertical_accel = float("nan")
++        if len(llk.accelerationCalibrated.value) >= 3:
++          vertical_accel = float(llk.accelerationCalibrated.value[2])
++        actual_lateral_accel = self.jeep_bump_steer_filter.update(
++          raw_lateral_accel=actual_lateral_accel,
++          vertical_accel=vertical_accel,
++          speed_mps=CS.vEgo,
++          controls_active=active,
++          steering_pressed=CS.steeringPressed,
++        )
++        actual_curvature = actual_lateral_accel / max(CS.vEgo ** 2, 0.1)
+       lateral_accel_deadzone = curvature_deadzone * CS.vEgo ** 2
+ 
+       low_speed_factor = interp(CS.vEgo, LOW_SPEED_X, LOW_SPEED_Y if not self.use_nn else LOW_SPEED_Y_NN)**2

@@ -1,0 +1,64 @@
+name: Research observation
+description: Report an anonymized, reproducible FCA behavior or fault
+title: "[Observation] "
+labels: ["needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post route IDs, GPS, VIN, device/Panda serials, IP addresses, raw logs, or identifiable video.
+  - type: dropdown
+    id: topology
+    attributes:
+      label: CAN topology
+      options:
+        - Standard factory topology
+        - Isolated CAN2 through external bridge
+        - Bench or replay only
+        - Unknown
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Vehicle family and model year
+      placeholder: "Example: Jeep Grand Cherokee, model year (no VIN)"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Host hardware and software base
+    validations:
+      required: true
+  - type: textarea
+    id: observation
+    attributes:
+      label: Observation
+      description: Describe what happened without assigning a cause.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Anonymized evidence
+      description: Use relative time and aggregate/sanitized signals only.
+  - type: textarea
+    id: intervention
+    attributes:
+      label: Driver intervention or fault response
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy confirmation
+      options:
+        - label: I removed routes, locations, absolute times, VINs, device identifiers, network information, raw logs, and identifiable media.
+          required: true

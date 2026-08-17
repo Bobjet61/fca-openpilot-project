@@ -1,0 +1,32 @@
+name: Public tree check
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-and-format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Reject sensitive artifacts and identifiers
+        run: python scripts/privacy_scan.py
+      - name: Verify source patch manifest
+        working-directory: patches
+        run: sha256sum --check SHA256SUMS
+      - name: Parse source patches
+        run: |
+          for patch in patches/*/*.patch; do
+            git apply --numstat "$patch" >/dev/null
+          done
+      - name: Check whitespace
+        run: |
+          empty_tree=$(git hash-object -t tree /dev/null)
+          # Historical source patches preserve their original whitespace.
+          git diff --check "$empty_tree" HEAD -- . ':(exclude)patches/**/*.patch'

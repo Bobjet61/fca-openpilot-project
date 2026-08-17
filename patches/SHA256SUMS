@@ -1,0 +1,5 @@
+bba2ac6d702240c931e3bda352e2793d5cf3c39d78b66e1e123c934af186d573  lateral/0001-bounded-bump-feedback-filter.patch
+df5f7502222bf23a5713e8be0ddfe36454c67d3d6fb87d609f0dee9957e9007f  lateral/0002-rate4-host-porting-candidate.patch
+7b5f10cdc05c5c5bfc8e966eb6bd6111a8884d486c295604aec569f3537336c3  lateral/0003-rate4-panda-porting-candidate.patch
+1dfcf5b6ff017e995d7c863c73731e33df4a52884dcf323fdedc11cf1c2d59f3  standard-harness/0001-b6-host-stop-hold-resume.patch
+0fbda13f40d970a929c5559f46b094bcec973ad69ab881126c0da39143f23a46  standard-harness/0002-panda-guarded-stop-hold-resume.patch

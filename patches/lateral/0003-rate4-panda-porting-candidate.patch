@@ -1,0 +1,108 @@
+diff --git a/board/safety/safety_chrysler.h b/board/safety/safety_chrysler.h
+index d4cda8daecdcdfce3d6687652bafad6182775595..931d040e0872dbd609b2d75c575bd27d299e91dd 100644
+--- a/board/safety/safety_chrysler.h
++++ b/board/safety/safety_chrysler.h
+@@ -8,6 +8,16 @@ const SteeringLimits CHRYSLER_STEERING_LIMITS = {
+   .type = TorqueMotorLimited,
+ };
+ 
++const SteeringLimits CHRYSLER_JEEP_RATE4_STEERING_LIMITS = {
++  .max_steer = 261,
++  .max_rt_delta = 112,
++  .max_rt_interval = 250000,
++  .max_rate_up = 4,
++  .max_rate_down = 4,
++  .max_torque_error = 80,
++  .type = TorqueMotorLimited,
++};
++
+ const SteeringLimits CHRYSLER_RAM_DT_STEERING_LIMITS = {
+   .max_steer = 350,
+   .max_rt_delta = 112,
+@@ -134,6 +144,7 @@ RxCheck chrysler_ram_hd_rx_checks[] = {
+ 
+ const uint32_t CHRYSLER_PARAM_RAM_DT = 1U;  // set for Ram DT platform
+ const uint32_t CHRYSLER_PARAM_RAM_HD = 2U;  // set for Ram HD platform
++const uint32_t CHRYSLER_PARAM_JEEP_RATE4 = 8U;
+ 
+ typedef enum {
+   CHRYSLER_RAM_DT,
+@@ -144,6 +155,7 @@ ChryslerPlatform chrysler_platform = CHRYSLER_PACIFICA;
+ const ChryslerAddrs *chrysler_addrs = &CHRYSLER_ADDRS;
+ static uint8_t chrysler_das_3_last[8] = {0};
+ static bool chrysler_das_3_last_valid = false;
++static bool chrysler_jeep_rate4_enabled = false;
+ 
+ static uint32_t chrysler_get_checksum(const CANPacket_t *to_push) {
+   int checksum_byte = GET_LEN(to_push) - 1U;
+@@ -278,7 +290,8 @@ static bool chrysler_tx_hook(const CANPacket_t *to_send) {
+     int desired_torque = ((GET_BYTE(to_send, start_byte) & 0x7U) << 8) | GET_BYTE(to_send, start_byte + 1);
+     desired_torque -= 1024;
+ 
+-    const SteeringLimits limits = (chrysler_platform == CHRYSLER_PACIFICA) ? CHRYSLER_STEERING_LIMITS :
++    const SteeringLimits limits = (chrysler_platform == CHRYSLER_PACIFICA) ?
++                                  (chrysler_jeep_rate4_enabled ? CHRYSLER_JEEP_RATE4_STEERING_LIMITS : CHRYSLER_STEERING_LIMITS) :
+                                   (chrysler_platform == CHRYSLER_RAM_DT) ? CHRYSLER_RAM_DT_STEERING_LIMITS : CHRYSLER_RAM_HD_STEERING_LIMITS;
+ 
+     bool steer_req = (chrysler_platform == CHRYSLER_PACIFICA) ? GET_BIT(to_send, 4U) : (GET_BYTE(to_send, 3) & 0x7U) == 2U;
+@@ -329,6 +342,7 @@ static int chrysler_fwd_hook(int bus_num, int addr) {
+ static safety_config chrysler_init(uint16_t param) {
+   safety_config ret;
+   chrysler_das_3_last_valid = false;
++  chrysler_jeep_rate4_enabled = false;
+ 
+   bool enable_ram_dt = GET_FLAG(param, CHRYSLER_PARAM_RAM_DT);
+   if (enable_ram_dt) {
+@@ -344,6 +358,7 @@ static safety_config chrysler_init(uint16_t param) {
+   } else {
+     chrysler_platform = CHRYSLER_PACIFICA;
+     chrysler_addrs = &CHRYSLER_ADDRS;
++    chrysler_jeep_rate4_enabled = GET_FLAG(param, CHRYSLER_PARAM_JEEP_RATE4);
+     ret = BUILD_SAFETY_CFG(chrysler_rx_checks, CHRYSLER_TX_MSGS);
+   }
+   return ret;
+diff --git a/python/__init__.py b/python/__init__.py
+index e62a102c2335b75f714816ad1130aee9248eb67b..fb2c40a7767cbac4cc0fcab03fb95c6046d80095 100644
+--- a/python/__init__.py
++++ b/python/__init__.py
+@@ -225,6 +225,7 @@ class Panda:
+ 
+   FLAG_CHRYSLER_RAM_DT = 1
+   FLAG_CHRYSLER_RAM_HD = 2
++  FLAG_CHRYSLER_JEEP_RATE4 = 8
+ 
+   FLAG_SUBARU_GEN2 = 1
+   FLAG_SUBARU_LONG = 2
+diff --git a/tests/safety/test_chrysler.py b/tests/safety/test_chrysler.py
+index fd6112875947c4f4c8a00534956d48fca851af69..3bdf8dd78f280f486a02eb09b5c055aa1a7d8b28 100755
+--- a/tests/safety/test_chrysler.py
++++ b/tests/safety/test_chrysler.py
+@@ -23,11 +23,12 @@ class TestChryslerSafety(common.PandaCarSafetyTest, common.MotorTorqueSteeringSa
+   LKAS_ACTIVE_VALUE = 1
+ 
+   DAS_BUS = 0
++  SAFETY_PARAM = 0
+ 
+   def setUp(self):
+     self.packer = CANPackerPanda("chrysler_pacifica_2017_hybrid_generated")
+     self.safety = libpanda_py.libpanda
+-    self.safety.set_safety_hooks(Panda.SAFETY_CHRYSLER, 0)
++    self.safety.set_safety_hooks(Panda.SAFETY_CHRYSLER, self.SAFETY_PARAM)
+     self.safety.init_tests()
+ 
+   def _button_msg(self, cancel=False, resume=False):
+@@ -128,6 +129,14 @@ class TestChryslerSafety(common.PandaCarSafetyTest, common.MotorTorqueSteeringSa
+     self.assertFalse(self._tx(self._das_3_msg(counter=3, **hold)))
+ 
+ 
++class TestJeepRate4Safety(TestChryslerSafety):
++  """Opt-in Jeep response rate with unchanged torque and RT limits."""
++
++  SAFETY_PARAM = Panda.FLAG_CHRYSLER_JEEP_RATE4
++  MAX_RATE_UP = 4
++  MAX_RATE_DOWN = 4
++
++
+ class TestChryslerRamDTSafety(TestChryslerSafety):
+   TX_MSGS = [[0xB1, 2], [0xA6, 0], [0xFA, 0]]
+   RELAY_MALFUNCTION_ADDRS = {0: (0xA6,)}
