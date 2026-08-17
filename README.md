@@ -1,4 +1,4 @@
-# FCA ADAS Research
+# FCA openpilot Project
 
 An independent, community-oriented research project for improving FCA/Chrysler/Jeep driver-assistance support on openpilot-compatible hardware.
 
