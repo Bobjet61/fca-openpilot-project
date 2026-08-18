@@ -56,14 +56,15 @@ This preserves the useful ideas without publishing conversational transcripts. P
 
 ## Start here
 
-1. Read [SAFETY.md](SAFETY.md).
-2. Identify your hardware, vehicle fingerprint, harness, and CAN topology in [COMPATIBILITY.md](COMPATIBILITY.md).
-3. Select only one component from [docs/COMPONENT_MAP.md](docs/COMPONENT_MAP.md).
-4. Review the patch and its safety counterpart line by line.
-5. Run upstream and focused tests.
-6. Bench-test with actuation disabled.
-7. Replay recorded data locally; publish only anonymized aggregate results.
-8. Move to closed-course testing with a safety driver only after the earlier gates pass.
+1. For a Codex-assisted port, begin with [AGENTS.md](AGENTS.md).
+2. Read [SAFETY.md](SAFETY.md).
+3. Identify your hardware, vehicle fingerprint, harness, and CAN topology in [COMPATIBILITY.md](COMPATIBILITY.md).
+4. Select only one component from [docs/COMPONENT_MAP.md](docs/COMPONENT_MAP.md).
+5. Review the patch and its safety counterpart line by line.
+6. Run upstream and focused tests.
+7. Bench-test with actuation disabled.
+8. Replay recorded data locally; publish only anonymized aggregate results.
+9. Move to closed-course testing with a safety driver only after the earlier gates pass.
 
 ## Upstream and naming
 
