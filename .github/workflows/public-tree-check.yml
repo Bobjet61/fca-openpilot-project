@@ -17,6 +17,8 @@ jobs:
           python-version: "3.12"
       - name: Reject sensitive artifacts and identifiers
         run: python scripts/privacy_scan.py
+      - name: Exercise the Codex environment checker
+        run: python codex-skills/fca-openpilot-port/scripts/check_environment.py --target . --json
       - name: Verify source patch manifest
         working-directory: patches
         run: sha256sum --check SHA256SUMS

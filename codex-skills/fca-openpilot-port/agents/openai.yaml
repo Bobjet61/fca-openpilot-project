@@ -1,0 +1,4 @@
+interface:
+  display_name: "FCA openpilot Port"
+  short_description: "Plan and validate an FCA openpilot port"
+  default_prompt: "Use $fca-openpilot-port to intake my vehicle and plan a safely scoped FCA openpilot component port."
